@@ -10,13 +10,18 @@
 | :---: | :---: |
 | ![浅色主题](docs/preview-light.png) | ![深色主题](docs/preview-dark.png) |
 
+移动端（竖版布局，小屏自动切换，也可通过顶栏「手机版 / 桌面版」手动切换）：
+
+<img src="docs/preview-mobile.png" width="360" alt="移动端预览" />
+
 ## 功能特性
 
 - **每日自动出题**：默认以当天日期为目标，也支持手动选择任意日期、随机一天
 - **拖拽吸附**：碎片拖到背板自动吸附到格子，拖出背板即放回托盘
-- **旋转**：右键或双击碎片顺时针旋转 90°
+- **旋转**：桌面端右键 / 双击；移动端双击碎片旋转（选中态带发光描边）
 - **辅助功能**：提示一块、自动完成、重新打乱
 - **主题切换**：浅色 / 深色主题，选择记忆在 localStorage
+- **移动端适配**：小屏自动切换竖版界面（背板在上、碎片托盘在下），点选碎片显示发光描边，双击旋转并播放光晕反馈，也可手动切换布局
 - **高清渲染**：按 devicePixelRatio 缩放画布，高分屏不发虚
 - **可解性保证**：内置 DLX 求解器，2024–2026 全部 1096 个日期验证可解
 
@@ -55,9 +60,66 @@ npx gh-pages -d dist      # 首次使用需先安装：npm i -D gh-pages
 
 将 `dist/` 目录内容上传到 Nginx、Vercel、Netlify、对象存储等任意静态托管即可，无需后端服务。
 
-### 使用 Docker 部署
+### 已有 Nginx：直接托管 dist（推荐）
 
-项目内置多阶段构建的 `Dockerfile`（Node 构建 → Nginx 托管）：
+服务器上已经部署好 nginx（容器或宿主机）时，不需要再构建任何前端镜像，直接上传构建产物即可：
+
+```bash
+# 1. 本地构建
+npm install
+npm run build                                   # 产物在 dist/
+
+# 2. 打包（产物根目录直接是 index.html + assets/）
+tar -czf daily-calendar-puzzle-dist.tar.gz -C dist .
+scp daily-calendar-puzzle-dist.tar.gz user@server:/tmp/
+```
+
+服务器上放入 nginx 的站点目录：
+
+```bash
+# 方式 A：直接拷进正在运行的 nginx 容器（默认 html 目录）
+docker cp ./dist/. <nginx容器名>:/usr/share/nginx/html/
+
+# 方式 B：nginx 挂载了宿主机目录（推荐，容器重建不丢文件）
+mkdir -p /data/nginx/html/puzzle
+tar -xzf /tmp/daily-calendar-puzzle-dist.tar.gz -C /data/nginx/html/puzzle
+```
+
+nginx 配置（以部署到子路径 `/puzzle/` 为例）：
+
+```nginx
+location /puzzle/ {
+    root /usr/share/nginx/html;                 # 实际文件在 /usr/share/nginx/html/puzzle/
+    index index.html;
+    try_files $uri $uri/ /puzzle/index.html;
+}
+
+location /puzzle/assets/ {
+    root /usr/share/nginx/html;
+    expires 1y;
+    add_header Cache-Control "public, immutable";
+}
+```
+
+部署在根路径时用：
+
+```nginx
+location / {
+    root /usr/share/nginx/html;
+    index index.html;
+    try_files $uri $uri/ /index.html;
+}
+```
+
+说明：
+
+- `vite.config.ts` 已配置 `base: './'`，产物使用相对路径，部署到根路径或任意子路径都可以；
+- 静态文件更新后不需要 `nginx -s reload`，只有修改 nginx 配置才需要；
+- 这种方式不需要额外的 Node / 前端容器，直接复用现有 nginx。
+
+### 使用 Docker 部署（可选）
+
+项目内置多阶段构建的 `Dockerfile`：Node 构建前端 → Node 轻量静态服务（不依赖 nginx），容器内监听 **8086**：
 
 ```bash
 # 构建镜像
@@ -67,7 +129,9 @@ docker build -t daily-calendar-puzzle .
 docker run -d --name daily-puzzle -p 8086:8086 daily-calendar-puzzle
 ```
 
-启动后访问 <http://localhost:8086> 即可。镜像内的 Nginx 已配置 gzip 压缩、静态资源长缓存与入口页不缓存（见 `nginx.conf`）。
+启动后访问 <http://localhost:8086> 即可。`server.mjs` 已内置 gzip 压缩、带 hash 静态资源的长缓存、入口页不缓存、SPA 回退以及 `/healthz` 健康检查。
+
+如果服务器上已经有 nginx 容器，无需再为前端单独部署 nginx，直接用它反向代理到该容器的 `8086` 端口即可。
 
 ## 玩法
 
@@ -76,7 +140,8 @@ docker run -d --name daily-puzzle -p 8086:8086 daily-calendar-puzzle
 3. 将左右托盘中的 10 块拼图拖到背板上，恰好盖住其余 **47 格**。
 4. 操作方式：
    - 拖拽移动碎片，拖出背板即放回托盘
-   - 右键 / 双击：顺时针旋转 90°
+   - 桌面端：右键 / 双击碎片旋转 90°
+   - 移动端：点击碎片选中（发光描边），双击碎片旋转 90°（带光晕反馈）；点击空白处取消选中
    - 「提示一块」：自动将一块碎片归位
    - 「自动完成」：一键放置全部碎片
 5. 10 块碎片全部落位、互不重叠、且没有盖住任何目标格时，拼图完成。
@@ -139,6 +204,9 @@ src/
 ├── App.vue               # 页面外壳、顶栏、胜利弹层、主题切换
 ├── main.ts
 └── style.css
+
+server.mjs                # 生产环境静态服务（Node，无 nginx 依赖）
+Dockerfile                # 多阶段构建：Node 构建 → Node 静态服务
 ```
 
 ## 技术栈
@@ -147,6 +215,7 @@ src/
 - TypeScript
 - Vite 5
 - Canvas 2D（无第三方绘图 / 游戏引擎）
+- Node.js 静态文件服务（Docker 运行阶段，零第三方依赖）
 
 ## 说明
 

@@ -14,27 +14,33 @@ import {
 } from '../game/engine';
 
 /* ------------------------------------------------------------------ */
-/* 布局常量（逻辑像素，画布整体由 CSS 等比缩放）                        */
+/* 布局参数（逻辑像素，画布整体由 CSS 等比缩放）                        */
+/* 支持桌面横版与移动端竖版两套布局，由 layout prop 切换                */
 /* ------------------------------------------------------------------ */
-const W = 1460;
-const H = 820;
-const CELL = 70;
-const TRAY_CELL = 34;
-const BOARD_W = COLS * CELL;
-const BOARD_H = ROWS * CELL;
-const BOARD_X = (W - BOARD_W) / 2;
-const BOARD_Y = 200;
-const DATE_TOP = 18;
-const DATE_H = 130;
-const SIDE_TOP = 206;
-const PANEL_X = [30, 1080];
-const PANEL_W = 350;
-const PANEL_PAD = 16;
-const SLOT_W = 153;
-const SLOT_H = 148;
-const SLOT_GAP_X = 12;
-const SLOT_GAP_Y = 12;
+let W = 1460;
+let H = 820;
+let CELL = 70;
+let TRAY_CELL = 34;
+let BOARD_W = COLS * CELL;
+let BOARD_H = ROWS * CELL;
+let BOARD_X = (W - BOARD_W) / 2;
+let BOARD_Y = 200;
+let DATE_TOP = 18;
+let DATE_H = 130;
+let SIDE_TOP = 206;
+let PANEL_X = [30, 1080];
+let PANEL_W = 350;
+let PANEL_PAD = 16;
+let SLOT_W = 153;
+let SLOT_H = 148;
+let SLOT_GAP_X = 12;
+let SLOT_GAP_Y = 12;
 const SIDE_SLOT_COUNT = 5;
+
+/** 当前是否移动端竖版布局 */
+let MOBILE = false;
+/** 移动端底部整块托盘区域 */
+let TRAY_PANEL = { x: 0, y: 0, w: 0, h: 0 };
 
 const FONT = '"PingFang SC","Microsoft YaHei","Hiragino Sans GB","Noto Sans SC",sans-serif';
 const WEEK_CN = ['日', '一', '二', '三', '四', '五', '六'];
@@ -147,14 +153,67 @@ const LIGHT: Palette = {
 /* ------------------------------------------------------------------ */
 /* props / emits                                                       */
 /* ------------------------------------------------------------------ */
-const props = defineProps<{ game: GameState; won: boolean; theme?: 'light' | 'dark' }>();
+const props = defineProps<{
+  game: GameState;
+  won: boolean;
+  theme?: 'light' | 'dark';
+  layout?: 'desktop' | 'mobile';
+}>();
 const emit = defineEmits<{ (e: 'win'): void }>();
 
 const game = computed(() => props.game);
+const isMobileLayout = computed(() => props.layout === 'mobile');
 
 function pal(): Palette {
   return props.theme === 'light' ? LIGHT : DARK;
 }
+
+/** 根据 layout 切换画布尺寸与排版参数 */
+function applyLayout(): void {
+  MOBILE = props.layout === 'mobile';
+  if (MOBILE) {
+    // 移动端：竖版画布，背板在上、碎片托盘在下
+    W = 800;
+    H = 1330;
+    CELL = 100;
+    TRAY_CELL = 36;
+    BOARD_W = COLS * CELL;
+    BOARD_H = ROWS * CELL;
+    BOARD_X = (W - BOARD_W) / 2;
+    BOARD_Y = 146;
+    DATE_TOP = 14;
+    DATE_H = 118;
+    // 槽位需容纳 4 格长条在任何旋转态下的包围盒（4 × TRAY_CELL）
+    SLOT_W = 148;
+    SLOT_H = 148;
+    SLOT_GAP_X = 6;
+    SLOT_GAP_Y = 6;
+    TRAY_PANEL = { x: 12, y: 966, w: W - 24, h: 350 };
+  } else {
+    // 桌面端：横版画布，背板居中、碎片分列两侧
+    W = 1460;
+    H = 820;
+    CELL = 70;
+    TRAY_CELL = 34;
+    BOARD_W = COLS * CELL;
+    BOARD_H = ROWS * CELL;
+    BOARD_X = (W - BOARD_W) / 2;
+    BOARD_Y = 200;
+    DATE_TOP = 18;
+    DATE_H = 130;
+    SIDE_TOP = 206;
+    PANEL_X = [30, 1080];
+    PANEL_W = 350;
+    PANEL_PAD = 16;
+    SLOT_W = 153;
+    SLOT_H = 148;
+    SLOT_GAP_X = 12;
+    SLOT_GAP_Y = 12;
+    TRAY_PANEL = { x: 0, y: 0, w: 0, h: 0 };
+  }
+}
+
+applyLayout();
 
 /* ------------------------------------------------------------------ */
 /* 内部状态                                                            */
@@ -162,6 +221,20 @@ function pal(): Palette {
 const cv = ref<HTMLCanvasElement | null>(null);
 let ctx: CanvasRenderingContext2D | null = null;
 let boardTexture: HTMLCanvasElement | null = null;
+/* 静态场景缓存：背景 / 横幅 / 托盘 / 背板只在状态变化时重绘，
+   拖动过程中仅重绘碎片层，避免手机端每帧重绘整幅画布导致卡顿 */
+let sceneCanvas: HTMLCanvasElement | null = null;
+let sceneDpr = 1;
+let sceneDirty = true;
+let frameId = 0;
+/** 移动端当前选中的碎片 id */
+let selectedId: number | null = null;
+/* 移动端双击旋转：点击判定与旋转后的发光脉冲 */
+let tapId: number | null = null;
+let tapTime = 0;
+let pulseId: number | null = null;
+let pulseStart = 0;
+let pulseFrame = 0;
 const toast = ref('');
 let toastTimer = 0;
 
@@ -173,6 +246,10 @@ interface DragState {
   y: number;
   prevRow: number;
   prevCol: number;
+  /** 按下时的指针位置（用于区分点击与拖动） */
+  startX: number;
+  startY: number;
+  moved: boolean;
 }
 let drag: DragState | null = null;
 
@@ -330,6 +407,17 @@ function shade(hex: string, amount: number): string {
 /* 侧栏 / 槽位布局                                                      */
 /* ------------------------------------------------------------------ */
 function slotRect(slot: number): { x: number; y: number; w: number; h: number } {
+  if (MOBILE) {
+    // 移动端：底部托盘 5 列 × 2 行
+    const col = slot % 5;
+    const row = Math.floor(slot / 5);
+    return {
+      x: TRAY_PANEL.x + 6 + col * (SLOT_W + SLOT_GAP_X),
+      y: TRAY_PANEL.y + 38 + row * (SLOT_H + SLOT_GAP_Y),
+      w: SLOT_W,
+      h: SLOT_H
+    };
+  }
   const side = slot < SIDE_SLOT_COUNT ? 0 : 1;
   const local = slot < SIDE_SLOT_COUNT ? slot : slot - SIDE_SLOT_COUNT;
   const col = local % 2;
@@ -372,16 +460,15 @@ function pieceAnchor(p: PieceState): { x: number; y: number } {
 /* ------------------------------------------------------------------ */
 /* 绘制                                                                */
 /* ------------------------------------------------------------------ */
-function drawPiece(
-  g: CanvasRenderingContext2D,
-  id: number,
-  rot: number,
-  x: number,
-  y: number,
-  alpha: number,
-  outline?: string,
-  cell: number = CELL
-): void {
+interface PieceOutline {
+  pts: Array<[number, number]>;
+  rad: number;
+  w: number;
+  h: number;
+}
+
+/** 计算碎片并集轮廓（画碎片与选中描边共用） */
+function pieceOutline(id: number, rot: number, x: number, y: number, cell: number): PieceOutline {
   const cells = shapeCells(id, rot);
   const set = new Set<number>();
   let maxR = 0;
@@ -394,13 +481,28 @@ function drawPiece(
   const w = maxC + 1;
   const h = maxR + 1;
   const raw = unionOutline(set, w, h);
-  if (raw.length < 3) return;
   const onBoard = cell === CELL;
   const inset = onBoard ? 0 : Math.max(1, cell * 0.08);
   const rad = Math.max(1.2, cell * (onBoard ? 0.022 : 0.16));
   const pts = raw.map(
     ([a, b]) => [x + inset + a * (cell - inset * 2), y + inset + b * (cell - inset * 2)] as [number, number]
   );
+  return { pts, rad, w, h };
+}
+
+function drawPiece(
+  g: CanvasRenderingContext2D,
+  id: number,
+  rot: number,
+  x: number,
+  y: number,
+  alpha: number,
+  outline?: string,
+  cell: number = CELL
+): void {
+  const { pts, rad, w, h } = pieceOutline(id, rot, x, y, cell);
+  if (pts.length < 3) return;
+  const onBoard = cell === CELL;
 
   g.save();
   g.globalAlpha = alpha;
@@ -444,6 +546,76 @@ function drawPiece(
   g.restore();
 }
 
+/** 移动端：给选中的碎片画一圈发光描边，双击旋转后附带一次脉冲动画 */
+function drawSelection(g: CanvasRenderingContext2D): void {
+  if (!MOBILE || selectedId === null) return;
+  const piece = game.value.pieces[selectedId];
+  if (!piece) return;
+  const dragging = !!drag && drag.id === piece.id;
+  const cell = dragging ? CELL : pieceScale(piece);
+  const anchor = pieceAnchor(piece);
+  const { pts, rad } = pieceOutline(piece.id, piece.rot, anchor.x, anchor.y, cell);
+  if (pts.length < 3) return;
+
+  const p = pal();
+  const pulsing = pulseId !== null && pulseId === selectedId;
+  const pt = pulsing ? Math.min(1, (performance.now() - pulseStart) / 320) : 1;
+
+  g.save();
+  tracePath(g, pts, rad);
+  // 旋转瞬间：碎片白色闪光
+  if (pt < 1) {
+    g.globalAlpha = (1 - pt) * 0.45;
+    g.fillStyle = '#ffffff';
+    g.fill();
+  }
+  // 外圈柔光
+  g.globalAlpha = 0.32;
+  g.shadowColor = p.cellGlow;
+  g.shadowBlur = Math.max(20, cell * 0.55);
+  g.strokeStyle = p.accent;
+  g.lineWidth = Math.max(8, cell * 0.22);
+  g.stroke();
+  // 主描边
+  g.globalAlpha = 1;
+  g.lineWidth = Math.max(3, cell * 0.09);
+  g.stroke();
+  // 旋转脉冲：向外扩散的光环
+  if (pt < 1) {
+    g.globalAlpha = (1 - pt) * 0.65;
+    g.shadowColor = p.cellGlow;
+    g.shadowBlur = Math.max(22, cell * 0.5);
+    g.strokeStyle = p.accent;
+    g.lineWidth = Math.max(3, cell * 0.09) + cell * 0.22 * pt;
+    g.stroke();
+  }
+  g.shadowBlur = 0;
+  // 内侧高光
+  g.globalAlpha = 1;
+  g.strokeStyle = 'rgba(255,255,255,.95)';
+  g.lineWidth = Math.max(1.2, cell * 0.028);
+  g.stroke();
+  g.restore();
+}
+
+/** 双击旋转后的发光脉冲动画 */
+function startRotatePulse(id: number): void {
+  pulseId = id;
+  pulseStart = performance.now();
+  if (pulseFrame) window.cancelAnimationFrame(pulseFrame);
+  const tick = (): void => {
+    if (performance.now() - pulseStart >= 320) {
+      pulseId = null;
+      pulseFrame = 0;
+      draw();
+      return;
+    }
+    draw();
+    pulseFrame = window.requestAnimationFrame(tick);
+  };
+  pulseFrame = window.requestAnimationFrame(tick);
+}
+
 function drawBackdrop(g: CanvasRenderingContext2D): void {
   const p = pal();
   const grad = g.createLinearGradient(0, 0, W * 0.85, H);
@@ -469,7 +641,7 @@ function drawBackdrop(g: CanvasRenderingContext2D): void {
 
 function sectionLabel(g: CanvasRenderingContext2D, x: number, y: number, text: string): void {
   const p = pal();
-  g.font = `600 14px ${FONT}`;
+  g.font = `600 ${MOBILE ? 18 : 14}px ${FONT}`;
   g.textAlign = 'left';
   g.textBaseline = 'alphabetic';
   g.fillStyle = p.label;
@@ -483,7 +655,8 @@ function drawDateBanner(g: CanvasRenderingContext2D): void {
   const p = pal();
   const st = game.value;
   const cx = BOARD_X + BOARD_W / 2;
-  const bw = BOARD_W + 130;
+  // 桌面端横幅比背板略宽；移动端占满画布宽度
+  const bw = MOBILE ? W - 40 : BOARD_W + 130;
   const bx = cx - bw / 2;
   const by = DATE_TOP;
   const bh = DATE_H;
@@ -512,27 +685,29 @@ function drawDateBanner(g: CanvasRenderingContext2D): void {
 
   g.textAlign = 'left';
   g.textBaseline = 'alphabetic';
-  g.font = `700 30px ${FONT}`;
+  g.font = `700 ${MOBILE ? 34 : 30}px ${FONT}`;
   g.fillStyle = p.dateColor;
   g.fillText(`${st.year} 年 ${st.month} 月 ${st.day} 日`, bx + 28, by + 44);
-  g.font = `500 14px ${FONT}`;
+  g.font = `500 ${MOBILE ? 17 : 14}px ${FONT}`;
   g.fillStyle = p.subColor;
   g.fillText('目标：只露出「月份 · 日期 · 星期」三格', bx + 28, by + 72);
 
   g.textAlign = 'right';
-  g.font = `700 26px ${FONT}`;
+  g.font = `700 ${MOBILE ? 30 : 26}px ${FONT}`;
   g.fillStyle = p.weekColor;
   g.fillText(WEEKDAY_NAMES[st.weekday], bx + bw - 26, by + 44);
   const placed = st.pieces.filter((pp) => pp.row >= 0).length;
-  g.font = `500 13px ${FONT}`;
+  g.font = `500 ${MOBILE ? 15 : 13}px ${FONT}`;
   g.fillStyle = p.progLabel;
   g.fillText('已放置碎片', bx + bw - 26, by + 64);
-  g.font = `700 22px ${FONT}`;
+  g.font = `700 ${MOBILE ? 26 : 22}px ${FONT}`;
   g.fillStyle = p.progNum;
   g.fillText(`${placed} / ${PIECES.length}`, bx + bw - 26, by + 86);
 }
 
 function drawHelpPanels(g: CanvasRenderingContext2D): void {
+  // 移动端空间有限，隐藏顶部说明面板
+  if (MOBILE) return;
   const p = pal();
   const y = DATE_TOP;
   // 高度与中间的日期横幅一致，上下边框正好对齐
@@ -644,11 +819,11 @@ function drawBoard(g: CanvasRenderingContext2D): void {
       // 背光：两圈叠加辉光，先把目标格外围「点亮」
       g.save();
       g.shadowColor = p.cellGlow;
-      g.shadowBlur = 34;
+      g.shadowBlur = CELL * 0.49;
       g.fillStyle = p.cellFillTarget;
       roundRect(g, x + 3, y + 3, CELL - 6, CELL - 6, 8);
       g.fill();
-      g.shadowBlur = 16;
+      g.shadowBlur = CELL * 0.23;
       g.fill();
       g.restore();
     }
@@ -693,43 +868,73 @@ function drawBoard(g: CanvasRenderingContext2D): void {
   }
 }
 
+/** 托盘面板：背景 + 标题 + 右侧计数 */
+function paintTrayPanel(
+  g: CanvasRenderingContext2D,
+  pr: { x: number; y: number; w: number; h: number },
+  title: string,
+  meta: string,
+  gradientEnd: string
+): void {
+  const p = pal();
+  g.save();
+  roundRect(g, pr.x, pr.y, pr.w, pr.h, 18);
+  const panelBg = g.createLinearGradient(pr.x, pr.y, pr.x + pr.w, pr.y + pr.h);
+  panelBg.addColorStop(0, p.panelFill);
+  panelBg.addColorStop(1, gradientEnd);
+  g.fillStyle = panelBg;
+  g.fill();
+  g.strokeStyle = p.panelStroke;
+  g.lineWidth = 1;
+  g.stroke();
+  g.save();
+  roundRect(g, pr.x + 5, pr.y + 5, pr.w - 10, pr.h - 10, 14);
+  g.strokeStyle = 'rgba(255,255,255,.55)';
+  g.lineWidth = 1;
+  g.stroke();
+  g.restore();
+  g.restore();
+
+  sectionLabel(g, pr.x + 14, pr.y + 23, title);
+
+  g.save();
+  g.font = `600 ${MOBILE ? 12 : 9}px "SFMono-Regular", Consolas, monospace`;
+  g.textAlign = 'right';
+  g.textBaseline = 'alphabetic';
+  g.fillStyle = p.labelLine;
+  g.fillText(meta, pr.x + pr.w - 15, pr.y + 23);
+  g.restore();
+}
+
 function drawTray(g: CanvasRenderingContext2D): void {
   const p = pal();
   const st = game.value;
-  const titles = ['左侧碎片 · LIGHT', '右侧碎片 · CORE'];
 
-  for (let side = 0; side < 2; side++) {
-    const pr = panelRect(side);
-    g.save();
-    roundRect(g, pr.x, pr.y, pr.w, pr.h, 18);
-    const panelBg = g.createLinearGradient(pr.x, pr.y, pr.x + pr.w, pr.y + pr.h);
-    panelBg.addColorStop(0, p.panelFill);
-    panelBg.addColorStop(1, side === 0 ? 'rgba(244,251,255,.72)' : 'rgba(234,246,254,.7)');
-    g.fillStyle = panelBg;
-    g.fill();
-    g.strokeStyle = p.panelStroke;
-    g.lineWidth = 1;
-    g.stroke();
-    g.save();
-    roundRect(g, pr.x + 5, pr.y + 5, pr.w - 10, pr.h - 10, 14);
-    g.strokeStyle = 'rgba(255,255,255,.55)';
-    g.lineWidth = 1;
-    g.stroke();
-    g.restore();
-    g.restore();
-
-    sectionLabel(g, pr.x + 14, pr.y + 23, titles[side]);
-
-    g.save();
-    g.font = `600 9px "SFMono-Regular", Consolas, monospace`;
-    g.textAlign = 'right';
-    g.textBaseline = 'alphabetic';
-    g.fillStyle = p.labelLine;
-    const count = st.pieces.filter(
-      (pp) => (side === 0 ? pp.slot < SIDE_SLOT_COUNT : pp.slot >= SIDE_SLOT_COUNT)
-    ).length;
-    g.fillText(`${count} / ${SIDE_SLOT_COUNT} READY`, pr.x + pr.w - 15, pr.y + 23);
-    g.restore();
+  if (MOBILE) {
+    // 移动端：底部一整块托盘，5 列 × 2 行
+    const ready = st.pieces.filter((pp) => pp.row < 0).length;
+    paintTrayPanel(
+      g,
+      TRAY_PANEL,
+      '碎片托盘 · 双击碎片旋转',
+      `${ready} / 10 READY`,
+      'rgba(234,246,254,.7)'
+    );
+  } else {
+    const titles = ['左侧碎片 · LIGHT', '右侧碎片 · CORE'];
+    for (let side = 0; side < 2; side++) {
+      const pr = panelRect(side);
+      const count = st.pieces.filter(
+        (pp) => (side === 0 ? pp.slot < SIDE_SLOT_COUNT : pp.slot >= SIDE_SLOT_COUNT)
+      ).length;
+      paintTrayPanel(
+        g,
+        pr,
+        titles[side],
+        `${count} / ${SIDE_SLOT_COUNT} READY`,
+        side === 0 ? 'rgba(244,251,255,.72)' : 'rgba(234,246,254,.7)'
+      );
+    }
   }
 
   for (let s = 0; s < PIECES.length; s++) {
@@ -825,18 +1030,45 @@ function drawToast(g: CanvasRenderingContext2D): void {
   g.restore();
 }
 
-function draw(): void {
-  if (!ctx) return;
-  const g = ctx;
-  g.clearRect(0, 0, W, H);
+/** 重建静态场景缓存 */
+function rebuildScene(): void {
+  if (!sceneCanvas) sceneCanvas = document.createElement('canvas');
+  const pw = Math.round(W * sceneDpr);
+  const ph = Math.round(H * sceneDpr);
+  // 尺寸不变时复用像素缓冲，避免频繁重分配
+  if (sceneCanvas.width !== pw) sceneCanvas.width = pw;
+  if (sceneCanvas.height !== ph) sceneCanvas.height = ph;
+  const g = sceneCanvas.getContext('2d', { alpha: false });
+  if (!g) return;
+  g.setTransform(sceneDpr, 0, 0, sceneDpr, 0, 0);
   drawBackdrop(g);
   drawDateBanner(g);
   drawHelpPanels(g);
   drawTray(g);
   drawBoard(g);
+  // 未拖动的碎片也一并缓存，拖动时每帧只需重绘被拖动的碎片
   drawPieces(g);
+  sceneDirty = false;
+}
+
+function draw(): void {
+  if (!ctx) return;
+  if (sceneDirty || !sceneCanvas) rebuildScene();
+  const g = ctx;
+  g.clearRect(0, 0, W, H);
+  if (sceneCanvas) g.drawImage(sceneCanvas, 0, 0, W, H);
   drawDragLayer(g);
+  drawSelection(g);
   drawToast(g);
+}
+
+/** 用 rAF 合并高频重绘（拖动时每个触摸事件最多画一帧） */
+function requestDraw(): void {
+  if (frameId) return;
+  frameId = window.requestAnimationFrame(() => {
+    frameId = 0;
+    draw();
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -877,11 +1109,26 @@ function checkWin(): void {
   if (!props.won && isSolved(game.value)) emit('win');
 }
 
+function setSelected(id: number | null): void {
+  selectedId = id;
+}
+
 function onDown(e: PointerEvent): void {
   if (props.won) return;
   const { x, y } = toCanvas(e);
   const p = hitPiece(x, y);
-  if (!p) return;
+  if (!p) {
+    // 移动端点击空白处取消选中
+    if (MOBILE) {
+      tapId = null;
+      if (selectedId !== null) {
+        setSelected(null);
+        draw();
+      }
+    }
+    return;
+  }
+  if (MOBILE) setSelected(p.id);
   e.preventDefault();
   const el = e.currentTarget as HTMLElement;
   if (el.setPointerCapture) {
@@ -903,12 +1150,17 @@ function onDown(e: PointerEvent): void {
     x: x - (dc + 0.5) * CELL,
     y: y - (dr + 0.5) * CELL,
     prevRow: p.row,
-    prevCol: p.col
+    prevCol: p.col,
+    startX: x,
+    startY: y,
+    moved: false
   };
   p.row = -1;
   p.col = -1;
   game.value.moves++;
   if (cv.value) cv.value.style.cursor = 'grabbing';
+  // 拖动开始：被抓起碎片的托盘槽需要变为空槽
+  sceneDirty = true;
   draw();
 }
 
@@ -918,9 +1170,12 @@ function onMove(e: PointerEvent): void {
     if (cv.value) cv.value.style.cursor = hitPiece(x, y) ? 'grab' : 'default';
     return;
   }
+  if (!drag.moved && Math.hypot(x - drag.startX, y - drag.startY) > 10) {
+    drag.moved = true;
+  }
   drag.x = x - (drag.dc + 0.5) * CELL;
   drag.y = y - (drag.dr + 0.5) * CELL;
-  draw();
+  requestDraw();
 }
 
 function onUp(): void {
@@ -952,8 +1207,26 @@ function onUp(): void {
     p.col = -1;
   }
   if (cv.value) cv.value.style.cursor = 'default';
+  // 落子 / 回槽后托盘与背板状态变化，需要重建静态场景
+  sceneDirty = true;
   checkWin();
   draw();
+
+  // 移动端：未发生拖动视为一次点击；同一碎片 340ms 内再次点击 = 双击旋转
+  if (!MOBILE) return;
+  if (d.moved) {
+    tapId = null;
+    return;
+  }
+  const now = performance.now();
+  if (tapId === p.id && now - tapTime < 340) {
+    tapId = null;
+    rotatePiece(p);
+    startRotatePulse(p.id);
+  } else {
+    tapId = p.id;
+    tapTime = now;
+  }
 }
 
 function rotatePiece(p: PieceState): void {
@@ -982,20 +1255,23 @@ function rotatePiece(p: PieceState): void {
   }
   // 托盘内碎片旋转后自动保持在原槽位居中（pieceAnchor 依据 slot 重新计算）
   game.value.moves++;
+  sceneDirty = true;
   checkWin();
   draw();
 }
 
 function onContextMenu(e: MouseEvent): void {
   e.preventDefault();
-  if (props.won) return;
+  // 移动端由双击旋转，避免长按菜单/右键逻辑重复触发
+  if (MOBILE || props.won) return;
   const { x, y } = toCanvas(e);
   const p = hitPiece(x, y);
   if (p) rotatePiece(p);
 }
 
 function onDblClick(e: MouseEvent): void {
-  if (props.won) return;
+  // 移动端双击已在 pointerup 中处理，避免二次旋转
+  if (MOBILE || props.won) return;
   const { x, y } = toCanvas(e);
   const p = hitPiece(x, y);
   if (p) rotatePiece(p);
@@ -1004,17 +1280,24 @@ function onDblClick(e: MouseEvent): void {
 /* ------------------------------------------------------------------ */
 /* 生命周期                                                            */
 /* ------------------------------------------------------------------ */
-onMounted(async () => {
-  await nextTick();
+/** 按当前布局重建画布像素尺寸与背板贴图 */
+function resizeCanvas(): void {
   const el = cv.value;
   if (!el) return;
   // 高分屏适配：背板像素按 devicePixelRatio 放大，避免整体发虚
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  sceneDpr = dpr;
   el.width = Math.round(W * dpr);
   el.height = Math.round(H * dpr);
-  ctx = el.getContext('2d');
+  ctx = el.getContext('2d', { alpha: false });
   if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   boardTexture = makeBoardTexture(BOARD_W + 24, BOARD_H + 24);
+  sceneDirty = true;
+}
+
+onMounted(async () => {
+  await nextTick();
+  resizeCanvas();
   // 兜底：即使 setPointerCapture 失败，也能收到画布外的抬手事件
   window.addEventListener('pointerup', onUp);
   window.addEventListener('pointercancel', onUp);
@@ -1023,15 +1306,34 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.clearTimeout(toastTimer);
+  if (frameId) window.cancelAnimationFrame(frameId);
+  if (pulseFrame) window.cancelAnimationFrame(pulseFrame);
   window.removeEventListener('pointerup', onUp);
   window.removeEventListener('pointercancel', onUp);
 });
+
+// 切换桌面 / 移动端布局：重算布局参数、重建画布并重绘
+watch(
+  () => props.layout,
+  () => {
+    drag = null;
+    tapId = null;
+    pulseId = null;
+    setSelected(null);
+    applyLayout();
+    resizeCanvas();
+    draw();
+  }
+);
 
 // 换局 / 重开：清空拖拽态并重绘
 watch(
   () => props.game,
   () => {
     drag = null;
+    tapId = null;
+    setSelected(null);
+    sceneDirty = true;
     draw();
   }
 );
@@ -1039,14 +1341,20 @@ watch(
 // 局内状态被外部改动（提示 / 自动完成）时重绘
 watch(
   () => props.game,
-  () => draw(),
+  () => {
+    sceneDirty = true;
+    draw();
+  },
   { deep: true }
 );
 
 // 主题切换时重绘（画布内的颜色随主题变化）
 watch(
   () => props.theme,
-  () => draw()
+  () => {
+    sceneDirty = true;
+    draw();
+  }
 );
 </script>
 
@@ -1054,6 +1362,7 @@ watch(
   <canvas
     ref="cv"
     class="puzzle-canvas"
+    :class="{ 'is-mobile': isMobileLayout }"
     @pointerdown="onDown"
     @pointermove="onMove"
     @pointerup="onUp"
@@ -1065,7 +1374,7 @@ watch(
 
 <style scoped>
 .puzzle-canvas {
-  /* 画布按视口高度等比缩放（比例 = 1460 : 820），保证首屏能看到底部的星期四/五/六 */
+  /* 桌面端：按视口高度等比缩放（比例 = 1460 : 820），保证首屏能看到底部一行 */
   width: min(100%, calc((100vh - 92px) * 1.7805));
   max-width: 1460px;
   height: auto;
@@ -1077,5 +1386,27 @@ watch(
   -webkit-user-select: none;
   background: transparent;
   margin: 0 auto;
+}
+
+.puzzle-canvas.is-mobile {
+  /* 移动端：竖版画布（比例 = 800 : 1246），手机上占满宽度 */
+  width: auto;
+  max-width: min(100%, 520px);
+  max-height: calc(100vh - 76px);
+  border-radius: 12px;
+}
+
+@media (max-width: 860px) {
+  .puzzle-canvas.is-mobile {
+    /* 手机上取消 520px 宽度上限，尽量填满屏幕 */
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 720px) {
+  .puzzle-canvas.is-mobile {
+    /* 顶部按钮换行后约高 82px，为画布预留空间 */
+    max-height: calc(100vh - 106px);
+  }
 }
 </style>

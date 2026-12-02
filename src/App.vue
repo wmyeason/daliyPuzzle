@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { onBeforeUnmount, onMounted, ref } from 'vue';
 
 import GameCanvas from './components/GameCanvas.vue';
 import { createGame, isAtSolution, isSolved, type GameState } from './game/engine';
@@ -13,6 +13,23 @@ const won = ref(false);
 const showWin = ref(false);
 const winDate = ref('');
 const dateStr = ref(toDateInputValue(today.getFullYear(), today.getMonth() + 1, today.getDate()));
+
+/* 布局模式：小屏默认移动端，可手动切换并覆盖自动判断 */
+const layoutMq = window.matchMedia('(max-width: 860px)');
+const layout = ref<'desktop' | 'mobile'>(layoutMq.matches ? 'mobile' : 'desktop');
+let layoutPinned = false;
+
+function onLayoutMqChange(event: MediaQueryListEvent): void {
+  if (!layoutPinned) layout.value = event.matches ? 'mobile' : 'desktop';
+}
+
+function toggleLayout(): void {
+  layoutPinned = true;
+  layout.value = layout.value === 'mobile' ? 'desktop' : 'mobile';
+}
+
+onMounted(() => layoutMq.addEventListener('change', onLayoutMqChange));
+onBeforeUnmount(() => layoutMq.removeEventListener('change', onLayoutMqChange));
 
 const theme = ref<'light' | 'dark'>(
   (localStorage.getItem('puzzle-theme-v2') as 'light' | 'dark') || 'light'
@@ -110,7 +127,10 @@ function autoSolve(): void {
 </script>
 
 <template>
-  <div class="app" :class="theme === 'dark' ? 'is-dark' : 'is-light'">
+  <div
+    class="app"
+    :class="[theme === 'dark' ? 'is-dark' : 'is-light', { 'is-mobile': layout === 'mobile' }]"
+  >
     <header class="topbar">
       <div class="brand">
         <div class="logo-mark" aria-hidden="true"><span></span><span></span></div>
@@ -132,13 +152,27 @@ function autoSolve(): void {
         <button type="button" class="btn" @click="reset">重新打乱</button>
         <button type="button" class="btn" @click="hint">提示一块</button>
         <button type="button" class="btn primary" @click="autoSolve">自动完成</button>
+        <button
+          type="button"
+          class="btn"
+          :title="layout === 'mobile' ? '切换到桌面端布局' : '切换到移动端布局'"
+          @click="toggleLayout"
+        >
+          {{ layout === 'mobile' ? '桌面版' : '手机版' }}
+        </button>
       </div>
     </header>
 
     <main class="stage">
       <section class="game-shell">
         <div class="canvas-wrap">
-          <GameCanvas :game="game" :won="won" :theme="theme" @win="checkWin" />
+          <GameCanvas
+            :game="game"
+            :won="won"
+            :theme="theme"
+            :layout="layout"
+            @win="checkWin"
+          />
 
           <div v-if="won && showWin" class="win-mask" @click.self="closeWin">
             <div class="win-card" role="dialog" aria-modal="true" aria-label="拼图完成">
@@ -349,6 +383,13 @@ function autoSolve(): void {
   border-radius: 22px;
   box-shadow: 0 18px 50px rgba(72, 123, 168, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.98);
   backdrop-filter: blur(16px);
+}
+
+/* 移动端布局：卡片收窄到画布宽度，桌面上预览时也不会显得空旷 */
+.app.is-mobile .game-shell {
+  width: min(100%, 540px);
+  margin-left: auto;
+  margin-right: auto;
 }
 
 .shell-status {
@@ -722,12 +763,60 @@ function autoSolve(): void {
   .info-grid { grid-template-columns: 1fr; }
 }
 
+@media (max-width: 860px) {
+  /* 手机 / 平板：卡片铺满屏幕，去掉两侧留白 */
+  .app.is-mobile .game-shell { width: 100%; }
+}
+
 @media (max-width: 720px) {
-  .topbar { justify-content: center; }
-  .brand, .controls { justify-content: center; }
-  .stage { padding: 14px 10px 28px; }
-  .game-shell { padding: 8px; border-radius: 17px; }
-  .panel { padding: 16px; }
-  .legend { grid-template-columns: 1fr; }
+  .topbar {
+    flex-wrap: nowrap;
+    gap: 8px;
+    padding: 6px 8px;
+  }
+
+  .brand { display: none; }
+
+  /* 控件换行完整展示，不再横向截断 */
+  .controls {
+    flex: 1;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .date-field {
+    flex: none;
+    height: 32px;
+    padding: 0 4px;
+    gap: 0;
+    font-size: 10px;
+  }
+
+  /* 手机端隐藏「目标日期」文字，节省宽度 */
+  .date-field > span { display: none; }
+
+  .date-field input {
+    height: 26px;
+    padding: 0 4px;
+    font-size: 11px;
+  }
+
+  .btn {
+    flex: none;
+    height: 32px;
+    padding: 0 10px;
+    font-size: 11px;
+  }
+
+  .icon-btn { width: 32px; padding: 0; font-size: 14px; }
+
+  .stage { padding: 0 0 10px; gap: 10px; }
+  .game-shell { padding: 8px; border-radius: 16px; }
+  .foot { display: none; }
+  .win-card { padding: 20px 18px; }
+  .win-emoji { font-size: 34px; }
+  .win-card h2 { font-size: 20px; }
+  .win-btns { gap: 7px; }
+  .win-btns button { min-height: 34px; padding: 0 13px; font-size: 12px; }
 }
 </style>
