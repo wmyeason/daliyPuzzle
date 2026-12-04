@@ -1,7 +1,9 @@
 node_modules
-dist
 dist-ssr
 *.local
+# 本地打包产物
+daily-calendar-puzzle-dist.tar.gz
+daily-calendar-puzzle-dist.zip
 .DS_Store
 .idea
 .vscode/*
