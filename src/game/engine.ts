@@ -2,7 +2,7 @@
  * 游戏状态机（纯逻辑，不依赖 DOM）
  */
 
-import { COLS, ROWS, isValidIndex, targetIndices } from './board';
+import { COLS, ROWS, isValidCell, isValidIndex, targetIndices } from './board';
 import { PIECES, bboxOf, rotationsOf, type Cell } from './pieces';
 import { solveFor, type Placement } from './solver';
 
@@ -91,14 +91,19 @@ export function createGame(year: number, month: number, day: number): GameState 
  *  - 不覆盖目标格
  */
 export function canPlace(state: GameState, id: number, rot: number, row: number, col: number): boolean {
-  const cells = pieceCellsAt(id, rot, row, col);
+  const shape = shapeCells(id, rot);
   const occupied = new Set<number>();
   for (const p of state.pieces) {
     if (p.id === id || p.row < 0) continue;
     for (const c of pieceCellsAt(p.id, p.rot, p.row, p.col)) occupied.add(c);
   }
-  for (const c of cells) {
-    if (!isValidIndex(c)) return false;
+  // 逐格校验行列坐标：只靠 index 校验会在越过右边界时回绕到下一行，
+  // 导致碎片被放到背板外（或跨越左右边界）却仍被判定为合法。
+  for (const [dr, dc] of shape) {
+    const rr = row + dr;
+    const cc = col + dc;
+    if (!isValidCell(rr, cc)) return false;
+    const c = rr * COLS + cc;
     if (state.target.includes(c)) return false;
     if (occupied.has(c)) return false;
   }
@@ -115,9 +120,13 @@ export function isSolved(state: GameState): boolean {
   const covered = new Set<number>();
   for (const p of state.pieces) {
     if (p.row < 0) return false;
-    for (const c of pieceCellsAt(p.id, p.rot, p.row, p.col)) {
-      // 任何碎片落在无效格或目标格上，都视为非法（正常靠 canPlace 守住，这里兜底）
-      if (!isValidIndex(c) || state.target.includes(c)) return false;
+    for (const [dr, dc] of shapeCells(p.id, p.rot)) {
+      const rr = p.row + dr;
+      const cc = p.col + dc;
+      // 任何碎片落在背板外、无效格或目标格上，都视为非法
+      if (!isValidCell(rr, cc)) return false;
+      const c = rr * COLS + cc;
+      if (state.target.includes(c)) return false;
       if (covered.has(c)) return false;
       covered.add(c);
     }

@@ -39,6 +39,8 @@ const SIDE_SLOT_COUNT = 5;
 
 /** 当前是否移动端竖版布局 */
 let MOBILE = false;
+/** 当前是否横屏平板布局 */
+let TABLET = false;
 /** 移动端底部整块托盘区域 */
 let TRAY_PANEL = { x: 0, y: 0, w: 0, h: 0 };
 
@@ -150,45 +152,113 @@ const LIGHT: Palette = {
   toastText: '#315677'
 };
 
+/** 原木 / 护眼纸感风格 */
+const WOOD: Palette = {
+  backdrop: ['#fcf9f4', '#f7f2ea', '#f2ece1'],
+  boardGrad: ['#fffefb', '#fbf7f0'],
+  gridLine: 'rgba(0,0,0,0)',
+  boardEdge: 'rgba(0,0,0,0)',
+  cellFill: '#efe9df',
+  cellFillTarget: '#2f2b28',
+  cellStroke: 'rgba(0,0,0,0)',
+  cellStrokeTarget: 'rgba(0,0,0,0)',
+  cellText: '#5c5449',
+  cellTextTarget: '#fffaf2',
+  cellGlow: 'rgba(0,0,0,0)',
+  accent: '#c9803f',
+  panelFill: 'rgba(0,0,0,0)',
+  panelStroke: 'rgba(0,0,0,0)',
+  slotEmpty: 'rgba(0,0,0,0)',
+  slotOcc: 'rgba(0,0,0,0)',
+  slotStroke: 'rgba(0,0,0,0)',
+  slotStrokeSolid: 'rgba(0,0,0,0)',
+  label: '#a89f92',
+  labelLine: 'rgba(0,0,0,0)',
+  bannerTop: 'rgba(0,0,0,0)',
+  bannerBottom: 'rgba(0,0,0,0)',
+  bannerStroke: 'rgba(0,0,0,0)',
+  bannerDivider: 'rgba(0,0,0,0)',
+  dateColor: '#3c342b',
+  subColor: '#8d8274',
+  weekColor: '#c9803f',
+  progNum: '#3c342b',
+  progLabel: '#8d8274',
+  toastBg: 'rgba(60,52,43,.92)',
+  toastText: '#fff8ee'
+};
+
 /* ------------------------------------------------------------------ */
 /* props / emits                                                       */
 /* ------------------------------------------------------------------ */
 const props = defineProps<{
   game: GameState;
   won: boolean;
-  theme?: 'light' | 'dark';
+  theme?: 'light' | 'dark' | 'wood';
   layout?: 'desktop' | 'mobile';
 }>();
 const emit = defineEmits<{ (e: 'win'): void }>();
 
 const game = computed(() => props.game);
 const isMobileLayout = computed(() => props.layout === 'mobile');
+/** 横屏平板布局状态（模板 class 使用） */
+const isTabletLayout = ref(false);
 
 function pal(): Palette {
-  return props.theme === 'light' ? LIGHT : DARK;
+  if (props.theme === 'dark') return DARK;
+  if (props.theme === 'wood') return WOOD;
+  return LIGHT;
 }
 
 /** 根据 layout 切换画布尺寸与排版参数 */
 function applyLayout(): void {
   MOBILE = props.layout === 'mobile';
+  // 横屏平板：宽度不超过 1400、明显宽于高时使用平板专用画布
+  TABLET =
+    !MOBILE &&
+    window.innerWidth > window.innerHeight &&
+    window.innerWidth <= 1400 &&
+    window.innerHeight >= 500;
+  isTabletLayout.value = TABLET;
+
   if (MOBILE) {
     // 移动端：竖版画布，背板在上、碎片托盘在下
     W = 800;
-    H = 1330;
+    H = 1194;
     CELL = 100;
     TRAY_CELL = 36;
     BOARD_W = COLS * CELL;
     BOARD_H = ROWS * CELL;
     BOARD_X = (W - BOARD_W) / 2;
-    BOARD_Y = 146;
-    DATE_TOP = 14;
-    DATE_H = 118;
+    BOARD_Y = 36;
+    DATE_TOP = 4;
+    DATE_H = 24;
     // 槽位需容纳 4 格长条在任何旋转态下的包围盒（4 × TRAY_CELL）
     SLOT_W = 148;
     SLOT_H = 148;
     SLOT_GAP_X = 6;
-    SLOT_GAP_Y = 6;
-    TRAY_PANEL = { x: 12, y: 966, w: W - 24, h: 350 };
+    SLOT_GAP_Y = 4;
+    TRAY_PANEL = { x: 12, y: 846, w: W - 24, h: 338 };
+  } else if (TABLET) {
+    // 横屏平板：背板居中、碎片分列两侧，棋盘和碎片整体放大
+    W = 1200;
+    H = 800;
+    CELL = 82;
+    TRAY_CELL = 30;
+    BOARD_W = COLS * CELL;
+    BOARD_H = ROWS * CELL;
+    BOARD_X = (W - BOARD_W) / 2;
+    BOARD_Y = 64;
+    DATE_TOP = 10;
+    DATE_H = 44;
+    SIDE_TOP = 150;
+    PANEL_X = [10, 910];
+    PANEL_W = 280;
+    PANEL_PAD = 10;
+    SLOT_W = 126;
+    SLOT_H = 126;
+    SLOT_GAP_X = 8;
+    SLOT_GAP_Y = 8;
+    TRAY_PANEL = { x: 0, y: 0, w: 0, h: 0 };
   } else {
     // 桌面端：横版画布，背板居中、碎片分列两侧
     W = 1460;
@@ -413,7 +483,7 @@ function slotRect(slot: number): { x: number; y: number; w: number; h: number } 
     const row = Math.floor(slot / 5);
     return {
       x: TRAY_PANEL.x + 6 + col * (SLOT_W + SLOT_GAP_X),
-      y: TRAY_PANEL.y + 38 + row * (SLOT_H + SLOT_GAP_Y),
+      y: TRAY_PANEL.y + 30 + row * (SLOT_H + SLOT_GAP_Y),
       w: SLOT_W,
       h: SLOT_H
     };
@@ -490,6 +560,56 @@ function pieceOutline(id: number, rot: number, x: number, y: number, cell: numbe
   return { pts, rad, w, h };
 }
 
+/** 原木风格：每个碎片按单格圆角方块分开绘制 */
+function drawPieceCells(
+  g: CanvasRenderingContext2D,
+  id: number,
+  rot: number,
+  x: number,
+  y: number,
+  alpha: number,
+  outline: string | undefined,
+  cell: number
+): void {
+  const cells = shapeCells(id, rot);
+  const onBoard = cell === CELL;
+  const inset = Math.max(1, cell * (onBoard ? 0.055 : 0.06));
+  const rad = Math.max(2, cell * 0.2);
+  const size = cell - inset * 2;
+
+  g.save();
+  g.globalAlpha = alpha;
+  if (!onBoard) {
+    g.shadowColor = 'rgba(120,95,65,.2)';
+    g.shadowBlur = cell * 0.18;
+    g.shadowOffsetY = cell * 0.07;
+  }
+  for (const [r, c] of cells) {
+    const x0 = x + c * cell + inset;
+    const y0 = y + r * cell + inset;
+    roundRect(g, x0, y0, size, size, rad);
+    const grad = g.createLinearGradient(0, y0, 0, y0 + size);
+    grad.addColorStop(0, shade(PIECES[id].color, 12));
+    grad.addColorStop(1, shade(PIECES[id].color, -6));
+    g.fillStyle = grad;
+    g.fill();
+    g.strokeStyle = 'rgba(255,255,255,.22)';
+    g.lineWidth = Math.max(1, cell * 0.02);
+    g.stroke();
+  }
+  if (outline) {
+    g.shadowBlur = 0;
+    g.shadowOffsetY = 0;
+    g.strokeStyle = outline;
+    g.lineWidth = Math.max(2.5, cell * 0.08);
+    for (const [r, c] of cells) {
+      roundRect(g, x + c * cell + inset, y + r * cell + inset, size, size, rad);
+      g.stroke();
+    }
+  }
+  g.restore();
+}
+
 function drawPiece(
   g: CanvasRenderingContext2D,
   id: number,
@@ -500,6 +620,10 @@ function drawPiece(
   outline?: string,
   cell: number = CELL
 ): void {
+  if (props.theme === 'wood') {
+    drawPieceCells(g, id, rot, x, y, alpha, outline, cell);
+    return;
+  }
   const { pts, rad, w, h } = pieceOutline(id, rot, x, y, cell);
   if (pts.length < 3) return;
   const onBoard = cell === CELL;
@@ -554,12 +678,53 @@ function drawSelection(g: CanvasRenderingContext2D): void {
   const dragging = !!drag && drag.id === piece.id;
   const cell = dragging ? CELL : pieceScale(piece);
   const anchor = pieceAnchor(piece);
+
+  const pulsing = pulseId !== null && pulseId === selectedId;
+  const pt = pulsing ? Math.min(1, (performance.now() - pulseStart) / 320) : 1;
+
+  // 原木风格：按单格绘制暖色描边
+  if (props.theme === 'wood') {
+    const cells = shapeCells(piece.id, piece.rot);
+    const inset = Math.max(1, cell * (cell === CELL ? 0.055 : 0.06));
+    const rad = Math.max(2, cell * 0.2);
+    const size = cell - inset * 2;
+    const each = (fn: () => void) => {
+      for (const [r, c] of cells) {
+        roundRect(g, anchor.x + c * cell + inset, anchor.y + r * cell + inset, size, size, rad);
+        fn();
+      }
+    };
+    g.save();
+    if (pt < 1) {
+      g.globalAlpha = (1 - pt) * 0.45;
+      g.fillStyle = '#ffffff';
+      each(() => g.fill());
+    }
+    g.globalAlpha = 1;
+    g.shadowColor = '#e0a05c';
+    g.shadowBlur = Math.max(16, cell * 0.45);
+    g.strokeStyle = '#d9823c';
+    g.lineWidth = Math.max(3, cell * 0.09);
+    each(() => g.stroke());
+    if (pt < 1) {
+      g.globalAlpha = (1 - pt) * 0.65;
+      g.strokeStyle = '#e0a05c';
+      g.lineWidth = Math.max(3, cell * 0.09) + cell * 0.22 * pt;
+      each(() => g.stroke());
+    }
+    g.shadowBlur = 0;
+    g.globalAlpha = 1;
+    g.strokeStyle = 'rgba(255,255,255,.9)';
+    g.lineWidth = Math.max(1.2, cell * 0.028);
+    each(() => g.stroke());
+    g.restore();
+    return;
+  }
+
   const { pts, rad } = pieceOutline(piece.id, piece.rot, anchor.x, anchor.y, cell);
   if (pts.length < 3) return;
 
   const p = pal();
-  const pulsing = pulseId !== null && pulseId === selectedId;
-  const pt = pulsing ? Math.min(1, (performance.now() - pulseStart) / 320) : 1;
 
   g.save();
   tracePath(g, pts, rad);
@@ -625,6 +790,9 @@ function drawBackdrop(g: CanvasRenderingContext2D): void {
   g.fillStyle = grad;
   g.fillRect(0, 0, W, H);
 
+  // 原木风格不需要科技感点阵
+  if (props.theme === 'wood') return;
+
   g.save();
   g.fillStyle = 'rgba(86,149,197,.09)';
   for (let y = 24; y < H; y += 32) {
@@ -654,9 +822,43 @@ function sectionLabel(g: CanvasRenderingContext2D, x: number, y: number, text: s
 function drawDateBanner(g: CanvasRenderingContext2D): void {
   const p = pal();
   const st = game.value;
+
+  // 移动端 / 横屏平板：压缩为单行标题，给棋盘和托盘留出更多高度
+  if (MOBILE || TABLET) {
+    const bx = BOARD_X;
+    const by = DATE_TOP;
+    const bw = BOARD_W;
+    const bh = DATE_H;
+    const placed = st.pieces.filter((pp) => pp.row >= 0).length;
+
+    g.save();
+    roundRect(g, bx, by, bw, bh, 8);
+    const bg = g.createLinearGradient(bx, by, bx, by + bh);
+    bg.addColorStop(0, p.bannerTop);
+    bg.addColorStop(1, p.bannerBottom);
+    g.fillStyle = bg;
+    g.fill();
+    g.strokeStyle = p.bannerStroke;
+    g.lineWidth = 1;
+    g.stroke();
+
+    g.textBaseline = 'middle';
+    g.textAlign = 'left';
+    g.font = `700 ${TABLET ? 22 : 15}px ${FONT}`;
+    g.fillStyle = p.dateColor;
+    g.fillText(`${st.year} 年 ${st.month} 月 ${st.day} 日`, bx + 12, by + bh / 2 + 1);
+
+    g.textAlign = 'right';
+    g.font = `700 ${TABLET ? 18 : 14}px ${FONT}`;
+    g.fillStyle = p.weekColor;
+    g.fillText(`${WEEKDAY_NAMES[st.weekday]} · ${placed}/${PIECES.length}`, bx + bw - 12, by + bh / 2 + 1);
+    g.restore();
+    return;
+  }
+
   const cx = BOARD_X + BOARD_W / 2;
-  // 桌面端横幅比背板略宽；移动端占满画布宽度
-  const bw = MOBILE ? W - 40 : BOARD_W + 130;
+  // 桌面端横幅比背板略宽
+  const bw = BOARD_W + 130;
   const bx = cx - bw / 2;
   const by = DATE_TOP;
   const bh = DATE_H;
@@ -706,8 +908,8 @@ function drawDateBanner(g: CanvasRenderingContext2D): void {
 }
 
 function drawHelpPanels(g: CanvasRenderingContext2D): void {
-  // 移动端空间有限，隐藏顶部说明面板
-  if (MOBILE) return;
+  // 移动端/平板空间有限，原木风格保持简洁，均隐藏顶部说明面板
+  if (MOBILE || TABLET || props.theme === 'wood') return;
   const p = pal();
   const y = DATE_TOP;
   // 高度与中间的日期横幅一致，上下边框正好对齐
@@ -776,35 +978,79 @@ function drawHelpPanels(g: CanvasRenderingContext2D): void {
 function drawBoard(g: CanvasRenderingContext2D): void {
   const p = pal();
   const st = game.value;
+  const wood = props.theme === 'wood';
+  const pad = wood
+    ? MOBILE
+      ? 8
+      : TABLET
+        ? 10
+        : 28
+    : MOBILE
+      ? 8
+      : TABLET
+        ? 10
+        : 11;
+  const radius = wood
+    ? MOBILE
+      ? 24
+      : TABLET
+        ? 24
+        : 30
+    : MOBILE
+      ? 14
+      : TABLET
+        ? 18
+        : 16;
+  const panelX = BOARD_X - pad;
+  const panelY = BOARD_Y - pad;
+  const panelW = BOARD_W + pad * 2;
+  const panelH = BOARD_H + pad * 2;
 
+  // 背板底板 + 投影
   g.save();
-  roundRect(g, BOARD_X - 11, BOARD_Y - 11, BOARD_W + 22, BOARD_H + 22, 16);
-  g.shadowColor = 'rgba(24,66,104,.25)';
-  g.shadowBlur = 28;
-  g.shadowOffsetY = 10;
-  g.fillStyle = p.boardGrad[1];
+  roundRect(g, panelX, panelY, panelW, panelH, radius);
+  g.shadowColor = wood ? 'rgba(122,100,70,.18)' : 'rgba(24,66,104,.25)';
+  g.shadowBlur = wood ? 40 : 28;
+  g.shadowOffsetY = wood ? 14 : 10;
+  if (wood) {
+    const wg = g.createLinearGradient(0, panelY, 0, panelY + panelH);
+    wg.addColorStop(0, '#fffefb');
+    wg.addColorStop(1, '#faf5ec');
+    g.fillStyle = wg;
+  } else {
+    g.fillStyle = p.boardGrad[1];
+  }
   g.fill();
   g.restore();
 
-  g.save();
-  roundRect(g, BOARD_X - 11, BOARD_Y - 11, BOARD_W + 22, BOARD_H + 22, 16);
-  g.clip();
-  if (boardTexture) g.drawImage(boardTexture, BOARD_X - 11, BOARD_Y - 11, BOARD_W + 22, BOARD_H + 22);
-  g.restore();
+  // 科技感纹理仅浅色 / 深色主题使用
+  if (!wood) {
+    g.save();
+    roundRect(g, panelX, panelY, panelW, panelH, radius);
+    g.clip();
+    if (boardTexture) g.drawImage(boardTexture, panelX, panelY, panelW, panelH);
+    g.restore();
+  }
 
   g.save();
-  roundRect(g, BOARD_X - 11, BOARD_Y - 11, BOARD_W + 22, BOARD_H + 22, 16);
-  g.strokeStyle = p.boardEdge;
+  roundRect(g, panelX, panelY, panelW, panelH, radius);
+  g.strokeStyle = wood ? 'rgba(120,100,70,.08)' : p.boardEdge;
   g.lineWidth = 1.6;
   g.stroke();
   g.restore();
 
-  g.save();
-  roundRect(g, BOARD_X - 5, BOARD_Y - 5, BOARD_W + 10, BOARD_H + 10, 12);
-  g.strokeStyle = 'rgba(202,235,255,.18)';
-  g.lineWidth = 1;
-  g.stroke();
-  g.restore();
+  if (!wood) {
+    g.save();
+    roundRect(g, BOARD_X - 5, BOARD_Y - 5, BOARD_W + 10, BOARD_H + 10, 12);
+    g.strokeStyle = 'rgba(202,235,255,.18)';
+    g.lineWidth = 1;
+    g.stroke();
+    g.restore();
+  }
+
+  const cellInset = wood ? CELL * 0.07 : 3;
+  const cellRadius = wood ? CELL * 0.17 : 8;
+  const cellSize = CELL - cellInset * 2;
 
   g.textAlign = 'center';
   g.textBaseline = 'middle';
@@ -815,41 +1061,62 @@ function drawBoard(g: CanvasRenderingContext2D): void {
     const y = BOARD_Y + info.row * CELL;
     const isTarget = st.target.includes(i);
 
-    if (isTarget) {
-      // 背光：两圈叠加辉光，先把目标格外围「点亮」
+    if (wood) {
+      if (isTarget) {
+        // 目标格：黑色方块
+        g.save();
+        g.shadowColor = 'rgba(60,50,40,.2)';
+        g.shadowBlur = CELL * 0.18;
+        g.shadowOffsetY = CELL * 0.04;
+        g.fillStyle = p.cellFillTarget;
+        roundRect(g, x + cellInset, y + cellInset, cellSize, cellSize, cellRadius);
+        g.fill();
+        g.restore();
+      } else {
+        roundRect(g, x + cellInset, y + cellInset, cellSize, cellSize, cellRadius);
+        const fill = g.createLinearGradient(0, y + cellInset, 0, y + cellInset + cellSize);
+        fill.addColorStop(0, '#f3ede4');
+        fill.addColorStop(1, '#ece5da');
+        g.fillStyle = fill;
+        g.fill();
+      }
+    } else {
+      if (isTarget) {
+        // 背光：两圈叠加辉光，先把目标格外围「点亮」
+        g.save();
+        g.shadowColor = p.cellGlow;
+        g.shadowBlur = CELL * 0.49;
+        g.fillStyle = p.cellFillTarget;
+        roundRect(g, x + 3, y + 3, CELL - 6, CELL - 6, 8);
+        g.fill();
+        g.shadowBlur = CELL * 0.23;
+        g.fill();
+        g.restore();
+      }
+
       g.save();
-      g.shadowColor = p.cellGlow;
-      g.shadowBlur = CELL * 0.49;
-      g.fillStyle = p.cellFillTarget;
       roundRect(g, x + 3, y + 3, CELL - 6, CELL - 6, 8);
+      const fill = g.createLinearGradient(x, y, x + CELL, y + CELL);
+      fill.addColorStop(0, isTarget ? '#f7feff' : p.cellFill);
+      fill.addColorStop(1, isTarget ? '#b7e8ff' : '#eaf4fc');
+      g.fillStyle = fill;
       g.fill();
-      g.shadowBlur = CELL * 0.23;
-      g.fill();
-      g.restore();
-    }
-
-    g.save();
-    roundRect(g, x + 3, y + 3, CELL - 6, CELL - 6, 8);
-    const fill = g.createLinearGradient(x, y, x + CELL, y + CELL);
-    fill.addColorStop(0, isTarget ? '#f7feff' : p.cellFill);
-    fill.addColorStop(1, isTarget ? '#b7e8ff' : '#eaf4fc');
-    g.fillStyle = fill;
-    g.fill();
-    g.strokeStyle = isTarget ? p.cellStrokeTarget : p.cellStroke;
-    g.lineWidth = isTarget ? 2.4 : 1;
-    g.stroke();
-
-    if (isTarget) {
-      // 内侧高亮描边，让高亮格与普通格拉开层次
-      g.save();
-      roundRect(g, x + 6, y + 6, CELL - 12, CELL - 12, 6);
-      g.strokeStyle = p.accent;
-      g.globalAlpha = 0.6;
-      g.lineWidth = 1.6;
+      g.strokeStyle = isTarget ? p.cellStrokeTarget : p.cellStroke;
+      g.lineWidth = isTarget ? 2.4 : 1;
       g.stroke();
+
+      if (isTarget) {
+        // 内侧高亮描边，让高亮格与普通格拉开层次
+        g.save();
+        roundRect(g, x + 6, y + 6, CELL - 12, CELL - 12, 6);
+        g.strokeStyle = p.accent;
+        g.globalAlpha = 0.6;
+        g.lineWidth = 1.6;
+        g.stroke();
+        g.restore();
+      }
       g.restore();
     }
-    g.restore();
 
     g.fillStyle = isTarget ? p.cellTextTarget : p.cellText;
     const cx = x + CELL / 2;
@@ -909,6 +1176,9 @@ function paintTrayPanel(
 function drawTray(g: CanvasRenderingContext2D): void {
   const p = pal();
   const st = game.value;
+
+  // 原木风格：不要托盘卡片和槽位框，碎片直接浮在纸感背景上
+  if (props.theme === 'wood') return;
 
   if (MOBILE) {
     // 移动端：底部一整块托盘，5 列 × 2 行
@@ -1096,6 +1366,17 @@ function hitPiece(x: number, y: number): PieceState | null {
   return null;
 }
 
+/** 移动端：托盘槽位背景命中的碎片（碎片本身可能只占槽位中间一小块） */
+function hitTraySlot(x: number, y: number): PieceState | null {
+  const st = game.value;
+  for (const p of st.pieces) {
+    if (p.row >= 0) continue;
+    const r = slotRect(p.slot);
+    if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return p;
+  }
+  return null;
+}
+
 function flash(text: string): void {
   toast.value = text;
   window.clearTimeout(toastTimer);
@@ -1118,8 +1399,25 @@ function onDown(e: PointerEvent): void {
   const { x, y } = toCanvas(e);
   const p = hitPiece(x, y);
   if (!p) {
-    // 移动端点击空白处取消选中
     if (MOBILE) {
+      // 双击托盘槽位背景也可以旋转该槽位里的碎片，不必精确点中碎片方块
+      const slotPiece = hitTraySlot(x, y);
+      if (slotPiece) {
+        e.preventDefault();
+        setSelected(slotPiece.id);
+        const now = performance.now();
+        if (tapId === slotPiece.id && now - tapTime < 340) {
+          tapId = null;
+          rotatePiece(slotPiece);
+          startRotatePulse(slotPiece.id);
+        } else {
+          tapId = slotPiece.id;
+          tapTime = now;
+          draw();
+        }
+        return;
+      }
+      // 移动端点击空白处取消选中
       tapId = null;
       if (selectedId !== null) {
         setSelected(null);
@@ -1295,12 +1593,27 @@ function resizeCanvas(): void {
   sceneDirty = true;
 }
 
+/** 视口尺寸/方向变化时，在手机、平板、桌面布局间切换 */
+function onViewportResize(): void {
+  const prevTablet = TABLET;
+  const prevMobile = MOBILE;
+  applyLayout();
+  if (prevTablet !== TABLET || prevMobile !== MOBILE) {
+    drag = null;
+    tapId = null;
+    setSelected(null);
+    resizeCanvas();
+    draw();
+  }
+}
+
 onMounted(async () => {
   await nextTick();
   resizeCanvas();
   // 兜底：即使 setPointerCapture 失败，也能收到画布外的抬手事件
   window.addEventListener('pointerup', onUp);
   window.addEventListener('pointercancel', onUp);
+  window.addEventListener('resize', onViewportResize);
   draw();
 });
 
@@ -1310,6 +1623,7 @@ onBeforeUnmount(() => {
   if (pulseFrame) window.cancelAnimationFrame(pulseFrame);
   window.removeEventListener('pointerup', onUp);
   window.removeEventListener('pointercancel', onUp);
+  window.removeEventListener('resize', onViewportResize);
 });
 
 // 切换桌面 / 移动端布局：重算布局参数、重建画布并重绘
@@ -1352,6 +1666,8 @@ watch(
 watch(
   () => props.theme,
   () => {
+    // 背板贴图依赖主题配色，必须一起重建，否则深色主题下会残留原木/浅色底板
+    boardTexture = makeBoardTexture(BOARD_W + 24, BOARD_H + 24);
     sceneDirty = true;
     draw();
   }
@@ -1362,7 +1678,7 @@ watch(
   <canvas
     ref="cv"
     class="puzzle-canvas"
-    :class="{ 'is-mobile': isMobileLayout }"
+    :class="{ 'is-mobile': isMobileLayout, 'is-tablet': isTabletLayout }"
     @pointerdown="onDown"
     @pointermove="onMove"
     @pointerup="onUp"
@@ -1389,24 +1705,18 @@ watch(
 }
 
 .puzzle-canvas.is-mobile {
-  /* 移动端：竖版画布（比例 = 800 : 1246），手机上占满宽度 */
-  width: auto;
-  max-width: min(100%, 520px);
-  max-height: calc(100vh - 76px);
+  /* 移动端 / 竖屏平板：按 800:1194 比例在可用宽高内等比缩放 */
+  width: min(100%, calc((100vh - 116px) * 0.67));
+  max-width: 100%;
+  height: auto;
   border-radius: 12px;
 }
 
-@media (max-width: 860px) {
-  .puzzle-canvas.is-mobile {
-    /* 手机上取消 520px 宽度上限，尽量填满屏幕 */
-    max-width: 100%;
-  }
-}
-
-@media (max-width: 720px) {
-  .puzzle-canvas.is-mobile {
-    /* 顶部按钮换行后约高 82px，为画布预留空间 */
-    max-height: calc(100vh - 106px);
-  }
+.puzzle-canvas.is-tablet {
+  /* 横屏平板：使用平板专用画布比例，优先填满可用宽高 */
+  width: min(100%, calc((100vh - 116px) * 1.5));
+  max-width: 1200px;
+  height: auto;
+  border-radius: 15px;
 }
 </style>

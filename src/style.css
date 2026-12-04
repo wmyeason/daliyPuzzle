@@ -51,3 +51,12 @@ html.theme-dark body {
     radial-gradient(900px 540px at 104% 28%, rgba(44, 88, 129, 0.24), transparent 68%),
     linear-gradient(180deg, #12263b 0%, #102237 55%, #0b1b2d 100%);
 }
+
+html.theme-wood body {
+  color: #4a4238;
+  background-color: #faf7f1;
+  background-image:
+    radial-gradient(1100px 700px at 50% -14%, rgba(214, 190, 150, 0.22), transparent 66%),
+    radial-gradient(900px 540px at 104% 28%, rgba(224, 206, 180, 0.3), transparent 68%),
+    linear-gradient(180deg, #fcf9f4 0%, #f7f2ea 52%, #f2ece1 100%);
+}

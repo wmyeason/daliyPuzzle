@@ -10,12 +10,18 @@ RUN npm ci
 COPY . .
 RUN npm run build
 
-# ---------- 运行阶段：Nginx 托管静态产物 ----------
-FROM nginx:1.27-alpine
+# ---------- 运行阶段：Node 轻量静态服务（无需 nginx） ----------
+FROM node:20-alpine
+WORKDIR /app
 
-COPY nginx.conf /etc/nginx/conf.d/default.conf
-COPY --from=build /app/dist /usr/share/nginx/html
+ENV NODE_ENV=production \
+    PORT=8086 \
+    STATIC_DIR=dist
 
+COPY server.mjs ./
+COPY --from=build /app/dist ./dist
+
+USER node
 EXPOSE 8086
 
-CMD ["nginx", "-g", "daemon off;"]
+CMD ["node", "server.mjs"]
